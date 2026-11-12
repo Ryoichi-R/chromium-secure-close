@@ -86,3 +86,8 @@ button {
 #message {
   min-height: 1.2em;
 }
+
+#type-results,
+#inline-confirm {
+  overflow-wrap: anywhere;
+}

@@ -1,3 +1,4 @@
+import { DATA_TYPE_KEYS, DATA_TYPE_LABELS } from './settings.js';
 import {
     isBlockingStatus,
     normalizePartialReasons,
@@ -53,7 +54,7 @@ export function reasonMessages(reasons) {
     }));
 }
 
-export function toRunViewModel(lastRun) {
+function baseRunViewModel(lastRun) {
     if (!lastRun) {
         return {
             status: null,
@@ -131,3 +132,77 @@ export function toRunViewModel(lastRun) {
 }
 
 export { STATUS_LABELS, REASON_LABELS };
+
+export function toRunViewModel(
+    lastRun,
+    { known = true, inFlight = false } = {},
+) {
+    const model = baseRunViewModel(lastRun);
+    const knownTypes = (value) =>
+        DATA_TYPE_KEYS.filter(
+            (type) => Array.isArray(value) && value.includes(type),
+        );
+    const requested = knownTypes(lastRun?.requestedTypes);
+    const recorded = ['completedTypes', 'failedTypes', 'notAttemptedTypes'].map(
+        (field) => knownTypes(lastRun?.[field]),
+    );
+    const groups = { completed: [], failed: [], notAttempted: [], unknown: [] };
+    for (const type of new Set([...requested, ...recorded.flat()])) {
+        const matches = recorded.map((types) => types.includes(type));
+        const count = matches.filter(Boolean).length;
+        const group =
+            count !== 1
+                ? 'unknown'
+                : matches[0]
+                  ? 'completed'
+                  : matches[1]
+                    ? 'failed'
+                    : 'notAttempted';
+        groups[group].push(DATA_TYPE_LABELS[type]);
+    }
+    model.results = [
+        { label: '完了確認', types: groups.completed },
+        { label: '失敗・結果不明', types: groups.failed },
+        { label: '未実行', types: groups.notAttempted },
+        {
+            label: inFlight && known ? '処理中・結果未確認' : '結果未確認',
+            types: groups.unknown,
+        },
+    ];
+    model.resultNote =
+        lastRun &&
+        (!requested.length ||
+            ['completedTypes', 'failedTypes', 'notAttemptedTypes'].some(
+                (field) => !Array.isArray(lastRun[field]),
+            ))
+            ? '結果記録が不足しています。記録のない項目の削除完了は確認できません。'
+            : '';
+    model.completedTypeCount = groups.completed.length;
+    if (!known || inFlight) {
+        model.label = known ? '処理中' : '状態を確認できません';
+        model.summary = known
+            ? '実行中です。完了を待ってください。'
+            : '実行を保留しています。画面を開き直して状態を確認してください。';
+        model.canRun = false;
+        model.showRecovery = false;
+        model.tone = 'warning';
+    }
+    return model;
+}
+
+export function renderTypeResults(documentRef, model) {
+    const list = documentRef.getElementById('type-results');
+    if (!list) return;
+    list.replaceChildren();
+    for (const group of model.results) {
+        if (!group.types.length) continue;
+        const item = documentRef.createElement('li');
+        item.textContent = group.label + ': ' + group.types.join('・');
+        list.append(item);
+    }
+    if (model.resultNote) {
+        const item = documentRef.createElement('li');
+        item.textContent = model.resultNote;
+        list.append(item);
+    }
+}

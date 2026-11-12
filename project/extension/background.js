@@ -1,3 +1,4 @@
+import { validateSettings, settingsEqual } from './lib/settings.js';
 import { createJournalStore } from './lib/run-state.js';
 import { runSecureClose } from './lib/secure-close.js';
 
@@ -56,6 +57,23 @@ export function createBackgroundHandler({ chromeApi, journal, clock } = {}) {
             safeSend(sendResponse, { ok: false, code: 'INVALID_REQUEST' });
             return false;
         }
+        if (
+            hasOnlyKeys(message, new Set(['type'])) &&
+            message.type === 'GET_RUN_STATE'
+        ) {
+            void journalStore
+                .readLastRun()
+                .then((lastRun) =>
+                    safeSend(sendResponse, { ok: true, inFlight, lastRun }),
+                )
+                .catch(() =>
+                    safeSend(sendResponse, {
+                        ok: false,
+                        code: 'JOURNAL_FAILED',
+                    }),
+                );
+            return true;
+        }
         if (isValidAckMessage(message)) {
             if (inFlight) {
                 safeSend(sendResponse, { ok: false, code: 'BUSY' });
@@ -93,26 +111,36 @@ export function createBackgroundHandler({ chromeApi, journal, clock } = {}) {
             return false;
         }
         inFlight = true;
-        void runSecureClose(
-            {
-                browsingData: api.browsingData,
-                windows: api.windows,
-                journal: journalStore,
-            },
-            message,
-            clock,
-        )
-            .then((result) => safeSend(sendResponse, result))
-            .catch((error) =>
-                safeSend(sendResponse, {
-                    ok: false,
-                    code: 'UNEXPECTED_ERROR',
-                    message: String(error?.message || error),
-                }),
-            )
-            .finally(() => {
+        void (async () => {
+            try {
+                const requested = validateSettings(message.settings);
+                if (!requested.ok)
+                    return { ok: false, code: 'SETTINGS_INVALID' };
+                let saved;
+                try {
+                    saved = await api.storage.local.get('settings');
+                } catch {
+                    return { ok: false, code: 'SETTINGS_READ_FAILED' };
+                }
+                const stored = validateSettings(saved.settings);
+                if (!stored.ok) return { ok: false, code: 'SETTINGS_INVALID' };
+                if (!settingsEqual(requested.settings, stored.settings))
+                    return { ok: false, code: 'SETTINGS_CHANGED' };
+                return await runSecureClose(
+                    {
+                        browsingData: api.browsingData,
+                        windows: api.windows,
+                        journal: journalStore,
+                    },
+                    { ...message, settings: requested.settings },
+                    clock,
+                );
+            } catch {
+                return { ok: false, code: 'UNEXPECTED_ERROR' };
+            } finally {
                 inFlight = false;
-            });
+            }
+        })().then((result) => safeSend(sendResponse, result));
         return true;
     };
 

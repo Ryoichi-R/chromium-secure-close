@@ -1,3 +1,4 @@
+import { validateSettings } from './settings.js';
 import { buildRemovalPlan } from './cleaner.js';
 import { STATUS, createRunRecord, sanitizeError } from './run-state.js';
 
@@ -160,6 +161,9 @@ export async function runSecureClose(api, request, clock = defaultClock()) {
     ) {
         return { ok: false, code: 'INVALID_REQUEST' };
     }
+
+    if (!validateSettings(request.settings).ok)
+        return { ok: false, code: 'SETTINGS_INVALID' };
 
     const operationId = clock.uuid();
     const startedAtMs = nowMs(clock);

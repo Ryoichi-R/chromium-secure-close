@@ -13,6 +13,9 @@
         パスワードは Chrome 144
         以降、拡張機能から削除できません。この拡張機能はパスワードやブックマークを削除対象にしません。
       </p>
+      <p class="hint">
+        完全は対応する全削除項目の選択です。期間とログイン維持リストは引き続き適用されます。同期Cookieは再生成される場合があります。シークレット・保護されたアプリ・拡張機能データ、パスワード・ブックマーク・ダウンロード済みファイル本体は対象外です。
+      </p>
       <section class="presets" aria-labelledby="preset-heading">
         <h2 id="preset-heading">削除プリセット</h2>
         <div class="preset-buttons" role="group" aria-label="削除プリセット">
@@ -95,11 +98,19 @@
           <code>brave://extensions/shortcuts</code> から割当を変更できます。
         </p>
       </section>
+      <section id="settings-repair" hidden aria-labelledby="repair-heading">
+        <h2 id="repair-heading">設定の修復</h2>
+        <p id="repair-summary"></p>
+        <label for="repair-origins">保持するorigin（1行に1件）</label>
+        <textarea id="repair-origins" rows="6"></textarea>
+        <button id="repair-save" type="button">内容を確認して修復を保存</button>
+      </section>
       <button id="reset" type="button">既定値に戻す</button>
       <section id="run-status" aria-live="polite">
         <strong id="status-label">読み込み中…</strong>
         <p id="status-summary"></p>
         <ul id="reason-list"></ul>
+        <ul id="type-results" aria-label="項目別結果"></ul>
         <p id="error-message"></p>
       </section>
       <p id="message" role="status"></p>

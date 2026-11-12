@@ -4,9 +4,17 @@ import {
     applyPreset,
     detectPreset,
     normalizeSettings,
+    requireValidSettings,
+    validateSettings,
+    settingsEqual,
+    SETTINGS_INVALID_MESSAGE,
 } from '../lib/settings.js';
 import { FILTERABLE_TYPES, GLOBAL_TYPES } from '../lib/cleaner.js';
-import { toRunViewModel } from '../lib/view-model.js';
+import { toRunViewModel, renderTypeResults } from '../lib/view-model.js';
+import {
+    observeRuntimeState,
+    sendRuntimeMessage as sendMessage,
+} from '../lib/runtime-state.js';
 
 const TYPE_INPUTS = '[data-type]';
 const SINCE_LABELS = Object.freeze({
@@ -22,18 +30,6 @@ function byId(documentRef, id) {
 
 function setDisabled(elements, disabled) {
     for (const element of elements) element.disabled = disabled;
-}
-
-function sendMessage(chromeApi, message) {
-    return new Promise((resolve, reject) => {
-        chromeApi.runtime.sendMessage(message, (response) => {
-            if (chromeApi.runtime.lastError) {
-                reject(new Error(chromeApi.runtime.lastError.message));
-                return;
-            }
-            resolve(response);
-        });
-    });
 }
 
 function selectedFilterableLabels(settings) {
@@ -75,7 +71,7 @@ function confirmationText(mode, settings) {
         mode === 'delete_and_close'
             ? '列挙可能な通常・ポップアップウィンドウを閉じます。シークレットウィンドウは閉じません。シークレットからは削除のみを選択してください。'
             : 'ウィンドウは閉じません。';
-    return `${preset} / ${selectedCount}項目 / ${SINCE_LABELS[settings.sinceMode]}。${preservedText}${safeText}${globalText}${cookieScopeText}${closeText}`;
+    return `${preset} / ${selectedCount}項目 / ${SINCE_LABELS[settings.sinceMode]}。${preservedText}${safeText}${globalText}${cookieScopeText}${closeText}完全も期間と維持リストを適用します。同期Cookieは再生成される場合があります。シークレット・保護されたアプリ・拡張機能データ、パスワード・ブックマーク・ファイル本体は対象外です。`;
 }
 
 export function createPopupController({
@@ -106,6 +102,21 @@ export function createPopupController({
     let currentSettings = normalizeSettings();
     let pendingRequest = null;
     let busy = false;
+    let runTimeout;
+    let preparing = false;
+    let saving = 0;
+    let saveError = false;
+    let invalidSettings = false;
+    let editGeneration = 0;
+    let runStateGeneration = 0;
+    let runtimeState = { known: false, inFlight: false };
+    let disposed = false;
+    const listeners = [];
+    function listen(element, event, callback) {
+        if (!element) return;
+        element.addEventListener(event, callback);
+        listeners.push(() => element.removeEventListener(event, callback));
+    }
     let settingsWriteTail = Promise.resolve();
 
     function enqueueSettingsWrite(task) {
@@ -143,8 +154,8 @@ export function createPopupController({
         };
         return enqueueSettingsWrite(async () => {
             const saved = await chromeApi.storage.local.get('settings');
-            const latest = normalizeSettings(saved.settings);
-            const settings = normalizeSettings({
+            const latest = requireValidSettings(saved.settings);
+            const settings = requireValidSettings({
                 ...latest,
                 ...capturedPatch,
                 dataTypes: capturedPatch.dataTypes
@@ -184,7 +195,8 @@ export function createPopupController({
 
     function renderRun(lastRun) {
         currentRun = lastRun || null;
-        const model = toRunViewModel(lastRun);
+        const model = toRunViewModel(lastRun, runtimeState);
+        renderTypeResults(documentRef, model);
         statusLabel.textContent = model.label;
         statusSummary.textContent = model.summary;
         statusBox.className = `status ${model.tone}`;
@@ -196,8 +208,15 @@ export function createPopupController({
         }
         errorMessage.textContent = model.errorMessage || '';
         acknowledgeButton.hidden = !model.showRecovery;
-        const settingsDisabled = busy || !model.canRun;
-        const runDisabled = settingsDisabled || !hasSelectedDataType();
+        const settingsDisabled =
+            busy || preparing || invalidSettings || !model.canRun;
+        const runDisabled =
+            settingsDisabled ||
+            saving > 0 ||
+            saveError ||
+            !hasSelectedDataType();
+        acknowledgeButton.disabled = busy || !model.showRecovery;
+        confirmButton.disabled = runDisabled;
         setDisabled(
             [...settingsInputs, ...presetButtons, sinceInput, confirmInput],
             settingsDisabled,
@@ -207,14 +226,32 @@ export function createPopupController({
     }
 
     async function persistSettingsAndRefresh(patch) {
+        invalidateConfirmation();
+        saving++;
         renderRun(currentRun);
         try {
             const settings = await saveSettings(patch);
+            saveError = false;
             renderSettings(settings);
-        } catch (error) {
-            showMessage(error.message || '設定を保存できません。');
+        } catch {
+            saveError = true;
+            showMessage(
+                '設定を保存できません。設定画面で内容を確認し、再度保存してください。',
+            );
+        } finally {
+            saving--;
+            await observer.refresh();
+            renderRun(currentRun);
         }
-        renderRun(currentRun);
+    }
+
+    function invalidateConfirmation() {
+        editGeneration++;
+        if (pendingRequest)
+            showMessage(
+                '設定が変わりました。もう一度実行内容を確認してください。',
+            );
+        setConfirmationVisible(false);
     }
 
     function setConfirmationVisible(visible, request = null) {
@@ -230,27 +267,57 @@ export function createPopupController({
         else inlineConfirm.textContent = '';
     }
 
+    async function latestSettings() {
+        await settingsWriteTail;
+        if (saveError)
+            throw new Error('設定を保存できていません。再度保存してください。');
+        const saved = await chromeApi.storage.local.get('settings');
+        return requireValidSettings(saved.settings);
+    }
+
+    function holdIfRunStateChanged(generation) {
+        if (
+            disposed ||
+            invalidSettings ||
+            generation !== runStateGeneration ||
+            !toRunViewModel(currentRun, runtimeState).canRun
+        ) {
+            setConfirmationVisible(false);
+            showMessage(
+                '状態が変わったため実行を保留しました。状態と実行内容をもう一度確認してください。',
+            );
+            return true;
+        }
+        return false;
+    }
+
     async function execute(mode, effectiveSettings = null) {
-        if (busy) return;
+        if (
+            busy ||
+            disposed ||
+            !toRunViewModel(currentRun, runtimeState).canRun ||
+            invalidSettings
+        )
+            return;
         busy = true;
+        const epoch = editGeneration;
+        const stateGeneration = runStateGeneration;
         setConfirmationVisible(false);
-        setDisabled(
-            [
-                ...settingsInputs,
-                ...presetButtons,
-                sinceInput,
-                confirmInput,
-                runCloseButton,
-                runDeleteButton,
-            ],
-            true,
-        );
-        showMessage('処理を開始しました。');
+        renderRun(currentRun);
         try {
-            const settings = effectiveSettings
-                ? normalizeSettings(effectiveSettings)
-                : await saveSettings();
-            currentSettings = settings;
+            const settings = await latestSettings();
+            if (holdIfRunStateChanged(stateGeneration)) return;
+            if (
+                disposed ||
+                epoch !== editGeneration ||
+                (effectiveSettings &&
+                    !settingsEqual(settings, effectiveSettings))
+            ) {
+                showMessage(
+                    'SETTINGS_CHANGED: 設定が変わりました。もう一度確認してください。',
+                );
+                return;
+            }
             let initiatorWindowId = null;
             if (mode === 'delete_and_close') {
                 const currentWindow = await chromeApi.windows.getCurrent();
@@ -258,93 +325,156 @@ export function createPopupController({
                     throw new Error('開始元ウィンドウを取得できません。');
                 initiatorWindowId = currentWindow.id;
             }
+            if (disposed || epoch !== editGeneration) return;
+            if (holdIfRunStateChanged(stateGeneration)) return;
+            showMessage('処理を開始しました。');
             const request = sendMessage(chromeApi, {
                 type: 'RUN_SECURE_CLOSE',
                 mode,
                 settings,
                 initiatorWindowId,
             });
-            let timeoutId;
             const timeout = new Promise((resolve) => {
-                timeoutId = windowRef.setTimeout(
+                runTimeout = windowRef.setTimeout(
                     () => resolve({ ok: false, code: 'UI_TIMEOUT' }),
                     90_000,
                 );
             });
             const response = await Promise.race([request, timeout]);
-            if (
-                timeoutId !== undefined &&
-                typeof windowRef.clearTimeout === 'function'
-            )
-                windowRef.clearTimeout(timeoutId);
-            if (response.code === 'UI_TIMEOUT') {
+            if (response?.code === 'UI_TIMEOUT')
                 showMessage(
                     '応答待ちがタイムアウトしました。処理継続中か、終了処理へ移行済みです。',
                 );
-            } else if (!response.ok && response.code === 'RECOVERY_REQUIRED') {
+            else if (response?.code === 'RECOVERY_REQUIRED')
                 showMessage('前回の中断状態を確認してください。');
-            } else if (!response.ok) {
-                showMessage(`処理結果: ${response.code || '失敗'}`);
-            } else {
-                showMessage('処理結果を保存しました。');
-            }
-            const saved = await chromeApi.storage.local.get('lastRun');
-            renderRun(saved.lastRun || currentRun);
+            else if (!response?.ok)
+                showMessage(`処理結果: ${response?.code || '失敗'}`);
+            else showMessage('処理結果を保存しました。');
         } catch (error) {
             showMessage(error.message || '処理を開始できません。');
-            renderRun(currentRun);
         } finally {
+            windowRef.clearTimeout?.(runTimeout);
             busy = false;
-            const saved = await chromeApi.storage.local.get('lastRun');
-            renderRun(saved.lastRun || currentRun);
+            await observer.refresh();
+            renderRun(currentRun);
         }
     }
 
     async function requestRun(mode) {
-        if (!toRunViewModel(currentRun).canRun || busy) return;
+        if (
+            !toRunViewModel(currentRun, runtimeState).canRun ||
+            busy ||
+            preparing ||
+            invalidSettings ||
+            disposed
+        )
+            return;
+        preparing = true;
+        const epoch = editGeneration;
+        const stateGeneration = runStateGeneration;
+        renderRun(currentRun);
+        let request = null;
         try {
-            const settings = await saveSettings();
+            const settings = await latestSettings();
+            if (holdIfRunStateChanged(stateGeneration)) return;
+            if (disposed || epoch !== editGeneration) return;
             renderSettings(settings);
             if (!Object.values(settings.dataTypes).some(Boolean)) {
                 showMessage('少なくとも1項目を選択してください。');
-                renderRun(currentRun);
                 return;
             }
-            const request = { mode, settings };
+            request = { mode, settings };
             if (settings.confirmBeforeRun)
                 setConfirmationVisible(true, request);
-            else void execute(mode, settings);
         } catch (error) {
             showMessage(error.message || '設定を読み込めません。');
+        } finally {
+            preparing = false;
+            renderRun(currentRun);
         }
+        if (request && !request.settings.confirmBeforeRun)
+            await execute(mode, request.settings);
     }
 
     async function acknowledge() {
-        if (!currentRun?.operationId) return;
-        const response = await sendMessage(chromeApi, {
-            type: 'ACKNOWLEDGE_RECOVERY',
-            operationId: currentRun.operationId,
-        });
-        showMessage(
-            response.ok
-                ? '中断状態を確認済みにしました。'
-                : `確認できません: ${response.code || '失敗'}`,
-        );
-        const saved = await chromeApi.storage.local.get('lastRun');
-        renderRun(saved.lastRun || currentRun);
+        if (
+            !currentRun?.operationId ||
+            busy ||
+            !toRunViewModel(currentRun, runtimeState).showRecovery
+        )
+            return;
+        busy = true;
+        renderRun(currentRun);
+        try {
+            const response = await sendMessage(chromeApi, {
+                type: 'ACKNOWLEDGE_RECOVERY',
+                operationId: currentRun.operationId,
+            });
+            showMessage(
+                response?.ok
+                    ? '中断状態を確認済みにしました。'
+                    : `確認できません: ${response?.code || '失敗'}`,
+            );
+        } catch {
+            showMessage('状態の確認を送信できません。');
+        } finally {
+            busy = false;
+            await observer.refresh();
+            renderRun(currentRun);
+        }
     }
 
+    const observer = observeRuntimeState({
+        chromeApi,
+        windowRef,
+        onDispose: dispose,
+        onSettingsChange(raw) {
+            if (!settingsEqual(currentSettings, raw)) invalidateConfirmation();
+        },
+        onState(state) {
+            runtimeState = state;
+            if (!toRunViewModel(state.lastRun, state).canRun) {
+                // A later successful lookup must not revive an older request.
+                // This only invalidates preparation; dispatched work continues.
+                runStateGeneration++;
+                setConfirmationVisible(false);
+            }
+            if (state.known) {
+                const validation = validateSettings(state.rawSettings);
+                invalidSettings = !validation.ok;
+                if (validation.ok) {
+                    if (
+                        pendingRequest &&
+                        !settingsEqual(
+                            pendingRequest.settings,
+                            validation.settings,
+                        )
+                    )
+                        invalidateConfirmation();
+                    renderSettings(validation.settings);
+                } else {
+                    invalidateConfirmation();
+                    showMessage(SETTINGS_INVALID_MESSAGE);
+                }
+            }
+            renderRun(state.lastRun);
+        },
+    });
     async function load() {
-        const saved = await chromeApi.storage.local.get([
-            'settings',
-            'lastRun',
-        ]);
-        renderSettings(saved.settings);
-        renderRun(saved.lastRun || null);
+        await observer.refresh();
+    }
+    function dispose() {
+        if (disposed) return;
+        disposed = true;
+        invalidateConfirmation();
+        windowRef.clearTimeout?.(runTimeout);
+        for (const remove of listeners) remove();
+        observer.dispose();
     }
 
     for (const input of settingsInputs) {
-        input.addEventListener(
+        listen(
+            input,
             'change',
             () =>
                 void persistSettingsAndRefresh({
@@ -353,7 +483,8 @@ export function createPopupController({
         );
     }
     for (const button of presetButtons) {
-        button.addEventListener('click', () => {
+        listen(button, 'click', () => {
+            invalidateConfirmation();
             try {
                 renderSettings(
                     applyPreset(readSettings(), button.dataset.preset),
@@ -366,32 +497,28 @@ export function createPopupController({
             }
         });
     }
-    sinceInput.addEventListener(
+    listen(
+        sinceInput,
         'change',
         () => void persistSettingsAndRefresh({ sinceMode: sinceInput.value }),
     );
-    confirmInput.addEventListener(
+    listen(
+        confirmInput,
         'change',
         () =>
             void persistSettingsAndRefresh({
                 confirmBeforeRun: Boolean(confirmInput.checked),
             }),
     );
-    runCloseButton.addEventListener(
-        'click',
-        () => void requestRun('delete_and_close'),
-    );
-    runDeleteButton.addEventListener(
-        'click',
-        () => void requestRun('delete_only'),
-    );
-    confirmButton.addEventListener('click', () => {
+    listen(runCloseButton, 'click', () => void requestRun('delete_and_close'));
+    listen(runDeleteButton, 'click', () => void requestRun('delete_only'));
+    listen(confirmButton, 'click', () => {
         if (pendingRequest)
             void execute(pendingRequest.mode, pendingRequest.settings);
     });
-    cancelButton.addEventListener('click', () => setConfirmationVisible(false));
-    acknowledgeButton.addEventListener('click', () => void acknowledge());
-    editPreservedButton?.addEventListener('click', () => {
+    listen(cancelButton, 'click', () => setConfirmationVisible(false));
+    listen(acknowledgeButton, 'click', () => void acknowledge());
+    listen(editPreservedButton, 'click', () => {
         if (typeof chromeApi.runtime.openOptionsPage === 'function')
             void chromeApi.runtime.openOptionsPage();
     });
@@ -402,6 +529,7 @@ export function createPopupController({
         readSettings,
         execute,
         requestRun,
+        dispose,
     });
 }
 

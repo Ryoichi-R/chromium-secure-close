@@ -1,4 +1,4 @@
-import { DATA_TYPE_KEYS, normalizeSettings } from './settings.js';
+import { DATA_TYPE_KEYS, requireValidSettings } from './settings.js';
 
 export const SINCE_MS = Object.freeze({
     all: 0,
@@ -50,11 +50,14 @@ function buildStep(kind, normalized, keys, removalOptions) {
 }
 
 export function buildRemovalOptions(settings, now) {
-    return buildRemovalOptionsFromNormalized(normalizeSettings(settings), now);
+    return buildRemovalOptionsFromNormalized(
+        requireValidSettings(settings),
+        now,
+    );
 }
 
 export function buildDataTypeSet(settings) {
-    return buildDataTypeSetFromNormalized(normalizeSettings(settings));
+    return buildDataTypeSetFromNormalized(requireValidSettings(settings));
 }
 
 export function requestedTypeNames(settings) {
@@ -62,7 +65,7 @@ export function requestedTypeNames(settings) {
 }
 
 export function buildRemovalPlan(settings, now) {
-    const normalized = normalizeSettings(settings);
+    const normalized = requireValidSettings(settings);
     const removalOptions = buildRemovalOptionsFromNormalized(normalized, now);
     const requestedTypes = Object.keys(
         buildDataTypeSetFromNormalized(normalized),

@@ -14,6 +14,14 @@ describe('popup UI integration', () => {
         const fake = createFakeChrome();
         const sent = [];
         fake.chromeApi.runtime.sendMessage = (message, callback) => {
+            if (message.type === 'GET_RUN_STATE') {
+                callback({
+                    ok: true,
+                    inFlight: false,
+                    lastRun: fake.storage.snapshot().lastRun || null,
+                });
+                return true;
+            }
             sent.push(message);
             if (message.type === 'ACKNOWLEDGE_RECOVERY')
                 void fake.storage.set({
@@ -96,6 +104,14 @@ describe('popup UI integration', () => {
         });
         const sent = [];
         fake.chromeApi.runtime.sendMessage = (message, callback) => {
+            if (message.type === 'GET_RUN_STATE') {
+                callback({
+                    ok: true,
+                    inFlight: false,
+                    lastRun: fake.storage.snapshot().lastRun || null,
+                });
+                return true;
+            }
             sent.push(message);
             callback({ ok: true, status: 'ok' });
             return true;
@@ -138,6 +154,14 @@ describe('popup UI integration', () => {
         });
         const sent = [];
         fake.chromeApi.runtime.sendMessage = (message, callback) => {
+            if (message.type === 'GET_RUN_STATE') {
+                callback({
+                    ok: true,
+                    inFlight: false,
+                    lastRun: fake.storage.snapshot().lastRun || null,
+                });
+                return true;
+            }
             sent.push(message);
             callback({ ok: true, status: 'ok' });
             return true;

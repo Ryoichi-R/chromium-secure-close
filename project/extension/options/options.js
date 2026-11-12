@@ -6,8 +6,12 @@ import {
     detectPreset,
     normalizeOrigin,
     normalizeSettings,
+    requireValidSettings,
+    validateSettings,
+    SETTINGS_INVALID_MESSAGE,
 } from '../lib/settings.js';
-import { toRunViewModel } from '../lib/view-model.js';
+import { toRunViewModel, renderTypeResults } from '../lib/view-model.js';
+import { observeRuntimeState } from '../lib/runtime-state.js';
 
 function byId(documentRef, id) {
     return documentRef.getElementById(id);
@@ -33,6 +37,22 @@ export function createOptionsController({
     const reasonList = byId(documentRef, 'reason-list');
     const errorMessage = byId(documentRef, 'error-message');
     const messageBox = byId(documentRef, 'message');
+    const repairBox = byId(documentRef, 'settings-repair');
+    const repairOrigins = byId(documentRef, 'repair-origins');
+    const repairSummary = byId(documentRef, 'repair-summary');
+    const repairButton = byId(documentRef, 'repair-save');
+    let repairSnapshot;
+    let repairRaw;
+    let runtimeState = { known: false, inFlight: false };
+    let invalidSettings = false;
+    let disposed = false;
+    const listeners = [];
+    const originListeners = [];
+    function listen(element, event, callback) {
+        if (!element) return;
+        element.addEventListener(event, callback);
+        listeners.push(() => element.removeEventListener(event, callback));
+    }
     let currentSettings = normalizeSettings();
     let settingsWriteTail = Promise.resolve();
 
@@ -62,20 +82,22 @@ export function createOptionsController({
 
     async function readLatestSettings() {
         const saved = await chromeApi.storage.local.get('settings');
-        return normalizeSettings(saved.settings);
+        return requireValidSettings(saved.settings);
     }
 
     function renderOrigins(origins) {
+        for (const remove of originListeners.splice(0)) remove();
         originList.replaceChildren();
-        for (let index = 0; index < origins.length; index += 1) {
+        for (const origin of origins) {
             const row = documentRef.createElement('li');
-            row.textContent = origins[index];
+            row.textContent = origin;
             const removeButton = documentRef.createElement('button');
             removeButton.type = 'button';
             removeButton.textContent = '削除';
-            removeButton.addEventListener(
-                'click',
-                () => void removeOrigin(index),
+            const click = () => void removeOrigin(origin);
+            removeButton.addEventListener('click', click);
+            originListeners.push(() =>
+                removeButton.removeEventListener('click', click),
             );
             row.append(removeButton);
             originList.append(row);
@@ -101,6 +123,8 @@ export function createOptionsController({
     }
 
     async function storeSettings(settings, message) {
+        settings = requireValidSettings(settings);
+        if (disposed) return;
         await chromeApi.storage.local.set({ settings });
         applySettings(settings);
         messageBox.textContent = message;
@@ -117,7 +141,7 @@ export function createOptionsController({
         };
         return enqueueSettingsWrite(async () => {
             const latest = await readLatestSettings();
-            const settings = normalizeSettings({
+            const settings = requireValidSettings({
                 ...latest,
                 ...capturedPatch,
                 dataTypes: capturedPatch.dataTypes
@@ -131,11 +155,14 @@ export function createOptionsController({
                     : latest.preservedOrigins,
             });
             return storeSettings(settings, message);
+        }).catch((error) => {
+            messageBox.textContent = error.message || '設定を保存できません。';
         });
     }
 
     function renderRun(lastRun) {
-        const model = toRunViewModel(lastRun);
+        const model = toRunViewModel(lastRun, runtimeState);
+        renderTypeResults(documentRef, model);
         statusLabel.textContent = model.label;
         statusSummary.textContent = model.summary;
         statusBox.className = model.tone;
@@ -162,7 +189,7 @@ export function createOptionsController({
                     messageBox.textContent = `ログイン維持サイトは${MAX_PRESERVED_ORIGINS}件までです。`;
                     return latest;
                 }
-                const settings = normalizeSettings({
+                const settings = requireValidSettings({
                     ...latest,
                     preservedOrigins: [...latest.preservedOrigins, origin],
                 });
@@ -179,25 +206,19 @@ export function createOptionsController({
         }
     }
 
-    async function removeOrigin(index) {
+    async function removeOrigin(value) {
         try {
+            const origin = normalizeOrigin(value);
             await enqueueSettingsWrite(async () => {
                 const latest = await readLatestSettings();
-                if (
-                    !Number.isInteger(index) ||
-                    index < 0 ||
-                    index >= latest.preservedOrigins.length
-                )
-                    return latest;
-                const preservedOrigins = latest.preservedOrigins.filter(
-                    (_, itemIndex) => itemIndex !== index,
-                );
-                const settings = normalizeSettings({
-                    ...latest,
-                    preservedOrigins,
-                });
+                if (!latest.preservedOrigins.includes(origin)) return latest;
                 return storeSettings(
-                    settings,
+                    {
+                        ...latest,
+                        preservedOrigins: latest.preservedOrigins.filter(
+                            (item) => item !== origin,
+                        ),
+                    },
                     'ログイン維持サイトを削除しました。',
                 );
             });
@@ -207,31 +228,143 @@ export function createOptionsController({
         }
     }
 
-    async function reset() {
-        if (
-            typeof windowRef?.confirm === 'function' &&
-            !windowRef.confirm('設定とログイン維持リストを既定値へ戻しますか？')
-        )
-            return;
-        await enqueueSettingsWrite(() =>
-            storeSettings(
-                normalizeSettings(DEFAULT_SETTINGS),
-                '既定値へ戻しました。',
-            ),
-        );
+    // Explicit repair never silently chooses which of >100 valid origins to keep.
+    function inspectSettings(raw) {
+        const validation = validateSettings(raw);
+        invalidSettings = !validation.ok;
+        for (const element of [
+            ...inputs,
+            ...presetButtons,
+            sinceInput,
+            confirmInput,
+            addOriginButton,
+            originInput,
+        ])
+            element.disabled = invalidSettings;
+        if (repairBox) repairBox.hidden = !invalidSettings;
+        if (validation.ok) {
+            repairSnapshot = undefined;
+            applySettings(validation.settings);
+        } else {
+            if (
+                JSON.stringify(raw) !== repairSnapshot ||
+                !messageBox.textContent
+            )
+                messageBox.textContent = SETTINGS_INVALID_MESSAGE;
+            renderOrigins([]);
+            const snapshot = JSON.stringify(raw);
+            if (snapshot !== repairSnapshot) {
+                repairSnapshot = snapshot;
+                repairRaw = raw;
+                if (repairOrigins)
+                    repairOrigins.value = validation.validOrigins.join('\n');
+            }
+            if (repairSummary)
+                repairSummary.textContent = `保持候補 ${validation.validOrigins.length}件 / 不正要素 ${validation.invalidOriginCount}件。保持するoriginを1行ずつ入力し、100件以下にしてください。保存前に全件を確認します。`;
+            if (repairButton)
+                repairButton.disabled = validation.errors.some(
+                    (error) => error.field !== 'preservedOrigins',
+                );
+        }
     }
 
+    async function repair() {
+        const snapshot = repairSnapshot;
+        const raw = repairRaw;
+        const text = repairOrigins?.value || '';
+        const origins = text
+            .split(/\r?\n/)
+            .map((value) => value.trim())
+            .filter(Boolean);
+        try {
+            if (!invalidSettings || disposed) return;
+            // A type-damaged/empty list requires re-entry or the separate reset action.
+            if (!origins.length)
+                throw new Error(
+                    '維持するoriginを再入力するか、確認付きの「既定値に戻す」を使用してください。',
+                );
+            const settings = requireValidSettings({
+                ...raw,
+                preservedOrigins: origins,
+            });
+            if (
+                typeof windowRef?.confirm !== 'function' ||
+                !windowRef.confirm(
+                    `次の${settings.preservedOrigins.length}件を保持し、一覧にない要素を除外して保存します。\n` +
+                        settings.preservedOrigins.join('\n'),
+                )
+            )
+                return;
+            await enqueueSettingsWrite(async () => {
+                const saved = await chromeApi.storage.local.get('settings');
+                if (JSON.stringify(saved.settings) !== snapshot)
+                    throw new Error(
+                        '設定が変わりました。修復内容をもう一度確認してください。',
+                    );
+                await storeSettings(
+                    settings,
+                    '設定を修復しました。実行は開始していません。',
+                );
+            });
+        } catch (error) {
+            messageBox.textContent = error.message || '修復を保存できません。';
+        } finally {
+            await observer.refresh();
+        }
+    }
+
+    async function reset() {
+        try {
+            const saved = await chromeApi.storage.local.get('settings');
+            const snapshot = JSON.stringify(saved.settings);
+            if (
+                typeof windowRef?.confirm !== 'function' ||
+                !windowRef.confirm(
+                    '設定とログイン維持リストを既定値へ戻しますか？',
+                )
+            )
+                return;
+            await enqueueSettingsWrite(async () => {
+                const latest = await chromeApi.storage.local.get('settings');
+                if (JSON.stringify(latest.settings) !== snapshot)
+                    throw new Error(
+                        '設定が変わりました。もう一度確認してください。',
+                    );
+                await storeSettings(
+                    normalizeSettings(DEFAULT_SETTINGS),
+                    '既定値へ戻しました。',
+                );
+            });
+        } catch (error) {
+            messageBox.textContent = error.message || '設定を保存できません。';
+        } finally {
+            await observer.refresh();
+        }
+    }
+
+    const observer = observeRuntimeState({
+        chromeApi,
+        windowRef,
+        onDispose: dispose,
+        onState(state) {
+            runtimeState = state;
+            if (state.known) inspectSettings(state.rawSettings);
+            renderRun(state.lastRun);
+        },
+    });
     async function load() {
-        const saved = await chromeApi.storage.local.get([
-            'settings',
-            'lastRun',
-        ]);
-        applySettings(saved.settings);
-        renderRun(saved.lastRun || null);
+        await observer.refresh();
+    }
+    function dispose() {
+        if (disposed) return;
+        disposed = true;
+        for (const remove of [...listeners, ...originListeners]) remove();
+        observer.dispose();
     }
 
     for (const input of inputs) {
-        input.addEventListener(
+        listen(
+            input,
             'change',
             () =>
                 void save({
@@ -240,7 +373,7 @@ export function createOptionsController({
         );
     }
     for (const button of presetButtons) {
-        button.addEventListener('click', () => {
+        listen(button, 'click', () => {
             try {
                 const next = applyPreset(readSettings(), button.dataset.preset);
                 void save({ dataTypes: next.dataTypes });
@@ -250,16 +383,19 @@ export function createOptionsController({
             }
         });
     }
-    sinceInput.addEventListener(
+    listen(
+        sinceInput,
         'change',
         () => void save({ sinceMode: sinceInput.value }),
     );
-    confirmInput.addEventListener(
+    listen(
+        confirmInput,
         'change',
         () => void save({ confirmBeforeRun: Boolean(confirmInput.checked) }),
     );
-    addOriginButton.addEventListener('click', () => void addOrigin());
-    resetButton.addEventListener('click', () => void reset());
+    listen(addOriginButton, 'click', () => void addOrigin());
+    listen(resetButton, 'click', () => void reset());
+    listen(repairButton, 'click', () => void repair());
     return Object.freeze({
         load,
         save,
@@ -268,6 +404,8 @@ export function createOptionsController({
         renderRun,
         addOrigin,
         removeOrigin,
+        repair,
+        dispose,
     });
 }
 

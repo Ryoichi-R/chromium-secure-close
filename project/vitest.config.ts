@@ -7,7 +7,6 @@ export default defineConfig({
     root: projectRoot,
     test: {
         include: ['tests/**/*_spec.js'],
-        exclude: ['tests/integration/acceptance_ledger_spec.js'],
         environment: 'node',
         coverage: {
             provider: 'v8',

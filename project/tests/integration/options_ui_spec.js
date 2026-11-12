@@ -23,6 +23,7 @@ describe('options UI integration', () => {
         const controller = createOptionsController({
             document: documentRef,
             chromeApi: fake.chromeApi,
+            windowRef: { confirm: () => true },
         });
         await controller.load();
         expect(documentRef.querySelectorAll('[data-type]')[0].checked).toBe(

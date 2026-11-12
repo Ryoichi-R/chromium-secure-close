@@ -95,7 +95,7 @@ if (Test-Path -LiteralPath $cleanerPath -PathType Leaf) {
 
 $expectedFiles = @(
     'manifest.json', 'background.js',
-    'lib/settings.js', 'lib/cleaner.js', 'lib/run-state.js', 'lib/secure-close.js', 'lib/view-model.js',
+    'lib/settings.js', 'lib/cleaner.js', 'lib/run-state.js', 'lib/secure-close.js', 'lib/view-model.js', 'lib/runtime-state.js',
     'popup/popup.html', 'popup/popup.css', 'popup/popup.js',
     'options/options.html', 'options/options.css', 'options/options.js',
     'icons/icon16.png', 'icons/icon32.png', 'icons/icon48.png', 'icons/icon128.png'
@@ -138,6 +138,7 @@ foreach ($file in $sourceFiles) {
 }
 $source = $sourceParts -join "`n"
 $allowedApi = @(
+    'chromeApi.storage.onChanged.addListener', 'chromeApi.storage.onChanged.removeListener', 'api.storage.local.get',
     'chrome.runtime.id', 'chrome.runtime.onMessage.addListener', 'chrome.runtime.sendMessage',
     'chrome.storage.local.get', 'chrome.storage.local.set', 'chrome.windows.getAll',
     'chrome.windows.getCurrent', 'chrome.windows.remove', 'chrome.browsingData.remove',

@@ -25,6 +25,10 @@
         "allowlist": [
             "README.md",
             "LICENSE",
+            "THIRD-PARTY-NOTICES.md",
+            "SECURITY.md",
+            "CODE_OF_CONDUCT.md",
+            "CONTRIBUTING.md",
             ".gitignore",
             "release/preparation-policy.json",
             "project/README.md",

@@ -21,10 +21,15 @@ class FakeElement {
         this.children = children;
     }
     addEventListener(type, listener) {
-        this.listeners.set(type, listener);
+        if (!this.listeners.has(type)) this.listeners.set(type, new Set());
+        this.listeners.get(type).add(listener);
+    }
+    removeEventListener(type, listener) {
+        this.listeners.get(type)?.delete(listener);
     }
     dispatchEvent(event) {
-        return this.listeners.get(event.type)?.(event);
+        for (const listener of this.listeners.get(event.type) || [])
+            listener(event);
     }
     setAttribute(name, value) {
         this.attributes.set(name, String(value));
@@ -85,6 +90,11 @@ export function createPopupDocument() {
         'status-label',
         'status-summary',
         'reason-list',
+        'type-results',
+        'settings-repair',
+        'repair-origins',
+        'repair-summary',
+        'repair-save',
         'error-message',
         'message',
         'inline-confirm',
@@ -124,6 +134,11 @@ export function createOptionsDocument() {
         'status-label',
         'status-summary',
         'reason-list',
+        'type-results',
+        'settings-repair',
+        'repair-origins',
+        'repair-summary',
+        'repair-save',
         'error-message',
         'message',
         'origin-input',

@@ -131,9 +131,8 @@ export function normalizeOrigin(value) {
 }
 
 /**
- * Stored settings are normalized defensively. Invalid persisted origins are
- * discarded as a safe fallback; user-entered values use normalizeOrigin()
- * directly so that the UI can show the reason for rejection.
+ * Shape normalization only. Call requireValidSettings before using stored or
+ * requested values for persistence or removal; normalization loses errors.
  */
 export function normalizePreservedOrigins(value) {
     if (!Array.isArray(value)) return [];
@@ -223,3 +222,80 @@ export function settingsForStorage(settings) {
 }
 
 export { SINCE_MODES };
+
+export const SETTINGS_INVALID_MESSAGE =
+    '設定が不正です。設定画面でログイン維持リストを確認・修復してください。';
+
+// Validate raw values before normalization can erase a damaged protection list.
+export function validateSettings(raw) {
+    const errors = [];
+    const add = (field, index = null) =>
+        errors.push({ code: 'SETTINGS_INVALID', field, index });
+    if (raw !== undefined && !isPlainObject(raw)) add('settings');
+    const input = isPlainObject(raw) ? raw : {};
+    if (
+        Object.hasOwn(input, 'schemaVersion') &&
+        ![1, 2].includes(input.schemaVersion)
+    )
+        add('schemaVersion');
+    if (Object.hasOwn(input, 'sinceMode') && !SINCE_MODES.has(input.sinceMode))
+        add('sinceMode');
+    if (
+        Object.hasOwn(input, 'confirmBeforeRun') &&
+        typeof input.confirmBeforeRun !== 'boolean'
+    )
+        add('confirmBeforeRun');
+    if (Object.hasOwn(input, 'dataTypes')) {
+        if (!isPlainObject(input.dataTypes)) add('dataTypes');
+        else
+            for (const key of DATA_TYPE_KEYS) {
+                if (
+                    Object.hasOwn(input.dataTypes, key) &&
+                    typeof input.dataTypes[key] !== 'boolean'
+                )
+                    add('dataTypes.' + key);
+            }
+    }
+    const origins = [];
+    if (!Object.hasOwn(input, 'preservedOrigins')) {
+        if (input.schemaVersion === 2) add('preservedOrigins');
+    } else if (!Array.isArray(input.preservedOrigins)) add('preservedOrigins');
+    else
+        input.preservedOrigins.forEach((value, index) => {
+            try {
+                origins.push(normalizeOrigin(value));
+            } catch {
+                add('preservedOrigins', index);
+            }
+        });
+    const validOrigins = [...new Set(origins)].sort();
+    if (validOrigins.length > MAX_PRESERVED_ORIGINS) add('preservedOrigins');
+    return {
+        ok: errors.length === 0,
+        settings: errors.length === 0 ? normalizeSettings(raw) : null,
+        errors,
+        validOrigins,
+        invalidOriginCount: errors.filter((error) => error.index !== null)
+            .length,
+    };
+}
+
+export function requireValidSettings(raw) {
+    const result = validateSettings(raw);
+    if (!result.ok) {
+        const error = new Error(SETTINGS_INVALID_MESSAGE);
+        error.code = 'SETTINGS_INVALID';
+        throw error;
+    }
+    return result.settings;
+}
+
+export function settingsEqual(left, right) {
+    const a = validateSettings(left);
+    const b = validateSettings(right);
+    return (
+        a.ok &&
+        b.ok &&
+        JSON.stringify(a.settings) === JSON.stringify(b.settings)
+    );
+}

@@ -133,4 +133,23 @@ Describe 'Secure Close extension static policy' {
         Write-CandidateText $candidate 'background.js' ($source + "`nvoid chromeApi.runtime.connect('x');")
         Assert-PolicyFail $candidate 'Chrome API outside allowlist'
     }
+    It 'allows only subscription and removal for storage change events' {
+        $candidate = New-Candidate
+        $source = Read-CandidateText $candidate 'lib/runtime-state.js'
+        Write-CandidateText $candidate 'lib/runtime-state.js' ($source + "`nchromeApi.storage.onChanged.hasListener(handler);")
+        Assert-PolicyFail $candidate 'Chrome API outside allowlist'
+    }
+
+    It 'still rejects sync storage and extra permissions' {
+        $candidate = New-Candidate
+        $source = Read-CandidateText $candidate 'background.js'
+        Write-CandidateText $candidate 'background.js' ($source + "`nchromeApi.storage.sync.get('settings');")
+        Assert-PolicyFail $candidate 'Chrome API outside allowlist'
+        $candidate = New-Candidate
+        $manifest = Read-CandidateText $candidate 'manifest.json' | ConvertFrom-Json
+        $manifest.permissions += 'tabs'
+        Write-CandidateText $candidate 'manifest.json' ($manifest | ConvertTo-Json -Depth 20)
+        Assert-PolicyFail $candidate 'permissions must be browsingData,storage only'
+    }
+
 }

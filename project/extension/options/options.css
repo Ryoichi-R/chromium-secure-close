@@ -79,3 +79,13 @@ button {
 #message {
   min-height: 1.2em;
 }
+
+#repair-origins {
+  box-sizing: border-box;
+  width: 100%;
+  font: inherit;
+}
+#origin-list li,
+#type-results {
+  overflow-wrap: anywhere;
+}

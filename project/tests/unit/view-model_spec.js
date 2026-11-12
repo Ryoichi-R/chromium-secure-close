@@ -133,3 +133,44 @@ describe('view-model', () => {
         expect(model.summary).toContain(' — 完了');
     });
 });
+
+describe('item results and live state', () => {
+    it('does not label unrecorded or contradictory results as completed or unattempted', () => {
+        const model = toRunViewModel({
+            status: 'partial',
+            requestedTypes: [
+                'history',
+                'cache',
+                'cookies',
+                'downloads',
+                'indexedDB',
+            ],
+            completedTypes: ['cache', 'cache', 'history'],
+            failedTypes: ['history', 'cookies', '<img>'],
+            notAttemptedTypes: ['downloads'],
+        });
+        expect(model.results).toEqual([
+            { label: '完了確認', types: ['キャッシュ'] },
+            { label: '失敗・結果不明', types: ['Cookie'] },
+            { label: '未実行', types: ['ダウンロード履歴'] },
+            { label: '結果未確認', types: ['履歴', 'IndexedDB'] },
+        ]);
+        expect(
+            toRunViewModel(
+                { status: 'deleting', requestedTypes: ['cache'] },
+                { known: true, inFlight: true },
+            ).results[3],
+        ).toEqual({ label: '処理中・結果未確認', types: ['キャッシュ'] });
+        expect(
+            toRunViewModel({ status: 'ok', requestedTypes: ['history'] })
+                .resultNote,
+        ).toContain('記録が不足');
+        expect(
+            toRunViewModel(
+                { status: 'closing_final_expected' },
+                { known: true, inFlight: false },
+            ).canRun,
+        ).toBe(true);
+        expect(toRunViewModel(null, { known: false }).canRun).toBe(false);
+    });
+});

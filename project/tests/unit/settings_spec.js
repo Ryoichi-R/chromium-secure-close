@@ -165,3 +165,49 @@ describe('settings', () => {
         expect(selectedDataTypeCount(settings)).toBe(0);
     });
 });
+
+describe('raw settings validation', () => {
+    it('keeps v1/default compatibility and normalizes valid equivalent snapshots', async () => {
+        const { validateSettings, settingsEqual, requireValidSettings } =
+            await import('../../extension/lib/settings.js');
+        expect(validateSettings().ok).toBe(true);
+        expect(
+            validateSettings({ schemaVersion: 1 }).settings.preservedOrigins,
+        ).toEqual([]);
+        expect(validateSettings({ schemaVersion: 2 }).ok).toBe(false);
+        const origins = Array.from(
+            { length: 100 },
+            (_, i) => `https://s${i}.example`,
+        );
+        expect(
+            validateSettings({ preservedOrigins: [...origins, ...origins] })
+                .settings.preservedOrigins,
+        ).toHaveLength(100);
+        expect(
+            settingsEqual(
+                {
+                    preservedOrigins: [
+                        'HTTPS://A.EXAMPLE',
+                        'https://a.example',
+                    ],
+                    meta: 1,
+                },
+                { preservedOrigins: ['https://a.example'] },
+            ),
+        ).toBe(true);
+        expect(settingsEqual({ preservedOrigins: null }, {})).toBe(false);
+        for (const value of [
+            null,
+            [],
+            1,
+            { schemaVersion: 3 },
+            { dataTypes: null },
+            { dataTypes: { cache: 1 } },
+            { sinceMode: 'bad' },
+            { confirmBeforeRun: null },
+        ]) {
+            expect(validateSettings(value).ok).toBe(false);
+            expect(() => requireValidSettings(value)).toThrow();
+        }
+    });
+});
