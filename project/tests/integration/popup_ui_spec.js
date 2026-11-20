@@ -175,6 +175,10 @@ describe('popup UI integration', () => {
         await fake.storage.set({
             settings: { preservedOrigins: ['https://github.com'] },
         });
+        await flushAsync();
+        expect(documentRef.getElementById('preserved-count').textContent).toBe(
+            '1',
+        );
         documentRef
             .getElementById('run-delete')
             .dispatchEvent({ type: 'click' });

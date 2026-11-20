@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { createOptionsController } from '../../extension/options/options.js';
 import { createFakeChrome } from '../support/fake-chrome.js';
 import { createOptionsDocument } from '../support/fake-dom.js';
@@ -36,6 +36,42 @@ describe('options UI integration', () => {
         await controller.reset();
         expect(fake.storage.snapshot().settings.confirmBeforeRun).toBe(true);
     });
+
+    it.each([true, false])(
+        'handles failed saves when storage can be reread: %s',
+        async (canRead) => {
+            const document = createOptionsDocument();
+            const fake = createFakeChrome({
+                initialStorage: { settings: { dataTypes: { cookies: true } } },
+            });
+            const controller = createOptionsController({
+                document,
+                chromeApi: fake.chromeApi,
+            });
+            await controller.load();
+            const cookies = document
+                .querySelectorAll('[data-type]')
+                .find((input) => input.dataset.type === 'cookies');
+            vi.spyOn(fake.storage, 'set').mockImplementationOnce(async () => {
+                if (!canRead)
+                    vi.spyOn(fake.storage, 'get').mockRejectedValueOnce(
+                        new Error('read failed'),
+                    );
+                throw new Error('write failed');
+            });
+            cookies.checked = false;
+            cookies.dispatchEvent({ type: 'change' });
+            await flushAsync();
+            expect(cookies.checked).toBe(true);
+            expect(fake.storage.snapshot().settings.dataTypes.cookies).toBe(
+                true,
+            );
+            expect(document.getElementById('message').textContent).toContain(
+                canRead ? '保存済みの値' : '保存値も確認できません',
+            );
+            controller.dispose();
+        },
+    );
 
     it('adds, rejects, and removes normalized origins while preserving other settings', async () => {
         const documentRef = createOptionsDocument();

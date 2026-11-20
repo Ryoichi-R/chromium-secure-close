@@ -1,7 +1,7 @@
 {
     "manifest_version": 3,
     "name": "Secure Close",
-    "version": "1.2.0",
+    "version": "1.2.1",
     "description": "閲覧データを削除してから、現在のプロファイルで列挙可能な Chromium 系ブラウザーのウィンドウを閉じます。",
     "permissions": ["browsingData", "storage"],
     "incognito": "spanning",

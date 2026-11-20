@@ -369,6 +369,7 @@ export function createPopupController({
             disposed
         )
             return;
+        const displayedSettings = readSettings();
         preparing = true;
         const epoch = editGeneration;
         const stateGeneration = runStateGeneration;
@@ -379,6 +380,13 @@ export function createPopupController({
             if (holdIfRunStateChanged(stateGeneration)) return;
             if (disposed || epoch !== editGeneration) return;
             renderSettings(settings);
+            if (!settingsEqual(displayedSettings, settings)) {
+                invalidateConfirmation();
+                showMessage(
+                    '設定が変わりました。更新された削除対象を確認し、もう一度操作してください。',
+                );
+                return;
+            }
             if (!Object.values(settings.dataTypes).some(Boolean)) {
                 showMessage('少なくとも1項目を選択してください。');
                 return;

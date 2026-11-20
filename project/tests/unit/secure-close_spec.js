@@ -182,6 +182,9 @@ describe('secure close flow', () => {
             code: 'WINDOW_ENUMERATION_FAILED',
             record: { status: STATUS.ERROR },
         });
+        expect(result.record.notAttemptedTypes).toEqual(
+            result.record.requestedTypes,
+        );
     });
 
     it('rejects an initiator that is absent before deletion', async () => {
@@ -206,6 +209,9 @@ describe('secure close flow', () => {
             code: 'INITIATOR_WINDOW_NOT_FOUND',
             record: { status: STATUS.ERROR },
         });
+        expect(result.record.notAttemptedTypes).toEqual(
+            result.record.requestedTypes,
+        );
         expect(result.record.preDeleteWindowIds).toEqual([1]);
         expect(deleteCalls).toBe(0);
         expect(fake.removed).toEqual([]);
@@ -271,6 +277,9 @@ describe('secure close flow', () => {
                 preDeleteExcludedIncognitoWindowCount: 1,
             },
         });
+        expect(result.record.notAttemptedTypes).toEqual(
+            result.record.requestedTypes,
+        );
         expect(result.record.errorMessage).toContain('削除のみ');
         expect(deleteCalls).toBe(0);
         expect(fake.removed).toEqual([]);

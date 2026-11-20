@@ -140,23 +140,38 @@ export function createOptionsController({
                 : {}),
         };
         return enqueueSettingsWrite(async () => {
-            const latest = await readLatestSettings();
-            const settings = requireValidSettings({
-                ...latest,
-                ...capturedPatch,
-                dataTypes: capturedPatch.dataTypes
-                    ? { ...latest.dataTypes, ...capturedPatch.dataTypes }
-                    : latest.dataTypes,
-                preservedOrigins: Object.hasOwn(
-                    capturedPatch,
-                    'preservedOrigins',
-                )
-                    ? capturedPatch.preservedOrigins
-                    : latest.preservedOrigins,
-            });
-            return storeSettings(settings, message);
-        }).catch((error) => {
-            messageBox.textContent = error.message || '設定を保存できません。';
+            try {
+                const latest = await readLatestSettings();
+                const settings = requireValidSettings({
+                    ...latest,
+                    ...capturedPatch,
+                    dataTypes: capturedPatch.dataTypes
+                        ? { ...latest.dataTypes, ...capturedPatch.dataTypes }
+                        : latest.dataTypes,
+                    preservedOrigins: Object.hasOwn(
+                        capturedPatch,
+                        'preservedOrigins',
+                    )
+                        ? capturedPatch.preservedOrigins
+                        : latest.preservedOrigins,
+                });
+                return await storeSettings(settings, message);
+            } catch {
+                if (disposed) return;
+                try {
+                    const saved = await chromeApi.storage.local.get('settings');
+                    if (disposed) return;
+                    inspectSettings(saved.settings);
+                    if (!invalidSettings)
+                        messageBox.textContent =
+                            '設定を保存できません。保存済みの値を表示しています。';
+                } catch {
+                    if (disposed) return;
+                    applySettings(currentSettings);
+                    messageBox.textContent =
+                        '設定を保存できません。現在の保存値も確認できません。設定画面を開き直してください。';
+                }
+            }
         });
     }
 
@@ -261,10 +276,13 @@ export function createOptionsController({
             }
             if (repairSummary)
                 repairSummary.textContent = `保持候補 ${validation.validOrigins.length}件 / 不正要素 ${validation.invalidOriginCount}件。保持するoriginを1行ずつ入力し、100件以下にしてください。保存前に全件を確認します。`;
-            if (repairButton)
-                repairButton.disabled = validation.errors.some(
-                    (error) => error.field !== 'preservedOrigins',
-                );
+            const requiresReset = validation.errors.some(
+                (error) => error.field !== 'preservedOrigins',
+            );
+            if (repairButton) repairButton.disabled = requiresReset;
+            if (requiresReset && repairSummary)
+                repairSummary.textContent =
+                    '削除設定が不正です。維持するサイトを控えてから「既定値に戻す」で設定を初期化し、再登録してください。';
         }
     }
 

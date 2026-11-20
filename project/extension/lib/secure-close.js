@@ -210,6 +210,7 @@ export async function runSecureClose(api, request, clock = defaultClock()) {
                         ),
                     ),
                     status: STATUS.ERROR,
+                    notAttemptedTypes: [...types],
                     durationMs: Math.max(0, nowMs(clock) - startedAtMs),
                     errorCode: 'INCOGNITO_INITIATOR_UNSUPPORTED',
                     errorMessage:
@@ -235,6 +236,7 @@ export async function runSecureClose(api, request, clock = defaultClock()) {
                     ),
                 ),
                 status: STATUS.ERROR,
+                notAttemptedTypes: [...types],
                 durationMs: Math.max(0, nowMs(clock) - startedAtMs),
                 ...sanitizeError(error, 'WINDOW_ENUMERATION_FAILED'),
             };
@@ -260,6 +262,7 @@ export async function runSecureClose(api, request, clock = defaultClock()) {
                     ),
                 ),
                 status: STATUS.ERROR,
+                notAttemptedTypes: [...types],
                 durationMs: Math.max(0, nowMs(clock) - startedAtMs),
                 errorCode: 'INITIATOR_WINDOW_NOT_FOUND',
                 errorMessage:

@@ -224,7 +224,7 @@ export function settingsForStorage(settings) {
 export { SINCE_MODES };
 
 export const SETTINGS_INVALID_MESSAGE =
-    '設定が不正です。設定画面でログイン維持リストを確認・修復してください。';
+    '設定が不正です。設定画面で修復内容を確認してください。';
 
 // Validate raw values before normalization can erase a damaged protection list.
 export function validateSettings(raw) {
@@ -238,19 +238,23 @@ export function validateSettings(raw) {
         ![1, 2].includes(input.schemaVersion)
     )
         add('schemaVersion');
-    if (Object.hasOwn(input, 'sinceMode') && !SINCE_MODES.has(input.sinceMode))
+    const isCurrent = input.schemaVersion === 2;
+    if (
+        (isCurrent || Object.hasOwn(input, 'sinceMode')) &&
+        !SINCE_MODES.has(input.sinceMode)
+    )
         add('sinceMode');
     if (
-        Object.hasOwn(input, 'confirmBeforeRun') &&
+        (isCurrent || Object.hasOwn(input, 'confirmBeforeRun')) &&
         typeof input.confirmBeforeRun !== 'boolean'
     )
         add('confirmBeforeRun');
-    if (Object.hasOwn(input, 'dataTypes')) {
+    if (isCurrent || Object.hasOwn(input, 'dataTypes')) {
         if (!isPlainObject(input.dataTypes)) add('dataTypes');
         else
             for (const key of DATA_TYPE_KEYS) {
                 if (
-                    Object.hasOwn(input.dataTypes, key) &&
+                    (isCurrent || Object.hasOwn(input.dataTypes, key)) &&
                     typeof input.dataTypes[key] !== 'boolean'
                 )
                     add('dataTypes.' + key);
@@ -258,7 +262,7 @@ export function validateSettings(raw) {
     }
     const origins = [];
     if (!Object.hasOwn(input, 'preservedOrigins')) {
-        if (input.schemaVersion === 2) add('preservedOrigins');
+        if (isCurrent) add('preservedOrigins');
     } else if (!Array.isArray(input.preservedOrigins)) add('preservedOrigins');
     else
         input.preservedOrigins.forEach((value, index) => {

@@ -48,6 +48,77 @@ function attach(fake) {
 }
 
 describe('reliability regressions', () => {
+    it('requires a new click when the displayed scope or confirmation setting is stale', async () => {
+        const displayed = applyPreset(normalizeSettings(), 'safe');
+        const saved = {
+            ...applyPreset(displayed, 'complete'),
+            confirmBeforeRun: false,
+        };
+        const remove = vi.fn();
+        const fake = createFakeChrome({
+            initialStorage: { settings: displayed },
+            removeBrowsingData: remove,
+        });
+        attach(fake);
+        const { document, controller } = popup(fake);
+        await controller.load();
+        // Delay the settings event until after the popup reads the new persisted value.
+        const event = vi
+            .spyOn(fake.chromeApi.storage.onChanged, 'emit')
+            .mockImplementationOnce(() => {});
+        await fake.storage.set({ settings: saved });
+        event.mockRestore();
+        expect(document.getElementById('confirm-before-run').checked).toBe(
+            true,
+        );
+        await controller.requestRun('delete_only');
+        expect(remove).not.toHaveBeenCalled();
+        expect(fake.storage.snapshot().lastRun).toBeUndefined();
+        expect(document.getElementById('confirm-run').hidden).toBe(true);
+        expect(document.getElementById('confirm-before-run').checked).toBe(
+            false,
+        );
+        expect(document.getElementById('preset-label').textContent).toContain(
+            '完全',
+        );
+        expect(document.getElementById('message').textContent).toContain(
+            'もう一度',
+        );
+        await controller.requestRun('delete_only');
+        expect(remove).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+        'sinceMode',
+        'confirmBeforeRun',
+        'dataTypes',
+        'cookies',
+        'indexedDB',
+    ])(
+        'blocks an incomplete v2 setting (%s) before journaling or removal',
+        async (field) => {
+            const valid = normalizeSettings({
+                sinceMode: 'hour',
+                confirmBeforeRun: false,
+            });
+            const damaged = structuredClone(valid);
+            if (field in damaged) delete damaged[field];
+            else delete damaged.dataTypes[field];
+            const remove = vi.fn();
+            const fake = createFakeChrome({
+                initialStorage: { settings: damaged },
+                removeBrowsingData: remove,
+            });
+            const handler = attach(fake);
+            expect(await responseFor(handler, run(valid))).toMatchObject({
+                code: 'SETTINGS_INVALID',
+            });
+            expect(() => buildRemovalPlan(damaged)).toThrow();
+            expect(fake.storage.snapshot()).toEqual({ settings: damaged });
+            expect(remove).not.toHaveBeenCalled();
+        },
+    );
+
     it('invalidates a visible confirmation immediately on a preset change', async () => {
         const fake = createFakeChrome();
         attach(fake);
