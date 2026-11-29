@@ -2,7 +2,7 @@
 
 ## 拡張機能の配布範囲
 
-`project/extension/`の第一者コードと生成アイコンには、本リポジトリの[MIT License](LICENSE)を適用します。アイコンは`project/assets/icon.svg`と第一者の生成スクリプトから生成します。拡張機能はブラウザー提供APIを使用し、以下のnpm開発依存を配布コードへバンドルしません。
+`project/extension/`の第一者コードと生成アイコンには、本リポジトリの[MIT License](LICENSE)を適用します。アイコンは`project/assets/icon.ico`と第一者の生成スクリプトから生成します。拡張機能はブラウザー提供APIを使用し、以下のnpm開発依存を配布コードへバンドルしません。
 
 ## 開発用依存
 
