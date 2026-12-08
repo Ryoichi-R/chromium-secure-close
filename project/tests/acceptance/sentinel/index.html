@@ -40,10 +40,20 @@
         databaseRequest.result
           .createObjectStore('sentinel')
           .put('dummy-indexeddb-value', 'value');
+      const status = document.getElementById('storage-sentinel-status');
+      let databaseReady = false;
+      let cacheReady = false;
+      function renderStorageStatus() {
+        status.textContent =
+          (databaseReady
+            ? 'localStorage-indexedDB-ready'
+            : 'storage-sentinel-pending') +
+          (cacheReady ? '-cacheStorage-ready' : '');
+      }
       databaseRequest.onsuccess = () => {
         databaseRequest.result.close();
-        document.getElementById('storage-sentinel-status').textContent =
-          'localStorage-indexedDB-ready';
+        databaseReady = true;
+        renderStorageStatus();
       };
       if (globalThis.caches) {
         caches
@@ -57,8 +67,8 @@
             ),
           )
           .then(() => {
-            document.getElementById('storage-sentinel-status').textContent +=
-              '-cacheStorage-ready';
+            cacheReady = true;
+            renderStorageStatus();
           });
       }
     </script>

@@ -4,6 +4,8 @@ Chrome / Brave に読み込ませる拡張機能は `extension/` です。`lib/`
 
 ## 追加機能
 
+デスクトップ版ChromeまたはBraveのChromium 96以降が必要です。Chrome 96で追加された `browsingData.remove()` のPromiseを待ってからウィンドウを閉じます。Chromium 102以降では、一時的な操作IDを `storage.session` に保存し、同じブラウザーセッションでservice workerが再起動しても遅れて届いた終了通知を照合します。以前のエンジンでは起動中のworker内で照合します。
+
 - 「安全」「標準」「完全（サイトデータ含む）」の3プリセットをpopup/optionsで選べます。プリセットは削除対象だけを変更し、期間・確認設定・ログイン維持リストは変更しません。
 - optionsのログイン維持リストにはoriginを登録できます。Cookie・キャッシュ・サイトストレージだけが除外対象で、履歴・ダウンロード履歴・フォームデータは全体削除対象です。Cookieの保護範囲はregistrable domain単位になり得ます。
 - ショートカット `Alt+Shift+C` は削除を開始せずpopupを開きます。競合時はChromeの `chrome://extensions/shortcuts`、Braveの `brave://extensions/shortcuts` で変更してください。

@@ -1,5 +1,6 @@
 import { DATA_TYPE_KEYS, DATA_TYPE_LABELS } from './settings.js';
 import {
+    hasValidOperationId,
     isBlockingStatus,
     normalizePartialReasons,
     STATUS,
@@ -10,8 +11,7 @@ const STATUS_LABELS = Object.freeze({
     [STATUS.DELETING]: '削除処理中断の可能性',
     [STATUS.DELETE_COMPLETED]: '削除完了・終了未確認',
     [STATUS.CLOSING_REQUESTED]: 'ウィンドウ終了処理中断の可能性',
-    [STATUS.CLOSING_FINAL_EXPECTED]:
-        '最終ウィンドウの終了処理へ移行（完了確認不可）',
+    [STATUS.CLOSING_FINAL_EXPECTED]: 'ウィンドウの終了処理へ移行（完了未確認）',
     [STATUS.OK]: '完了',
     [STATUS.PARTIAL]: '一部完了・要確認',
     [STATUS.ERROR]: 'エラー',
@@ -74,6 +74,12 @@ function baseRunViewModel(lastRun) {
         ? lastRun.status
         : STATUS.ERROR;
     const reasons = reasonMessages(lastRun.partialReasons);
+    if (isBlockingStatus(status) && !hasValidOperationId(lastRun.operationId)) {
+        reasons.push({
+            code: 'damaged_operation_id',
+            text: '中断記録の操作IDが破損しています。内容を確認して「状態を確認済みにする」を押すと、再削除せずに中断状態を解除します。',
+        });
+    }
     const completedTypeCount = safeCount(lastRun.completedTypes);
     if (
         completedTypeCount > 0 &&
@@ -96,12 +102,20 @@ function baseRunViewModel(lastRun) {
         status === STATUS.PARTIAL ||
         status === STATUS.ERROR ||
         status === STATUS.INTERRUPTED_UNKNOWN ||
-        (status === STATUS.CLOSING_FINAL_EXPECTED && reasons.length > 0);
+        (status === STATUS.CLOSING_FINAL_EXPECTED &&
+            (reasons.length > 0 || lastRun.pendingWindowIds?.length > 0));
     const summaryParts = [
         timestamp
             ? `前回 ${timestamp} — ${STATUS_LABELS[status]}`
             : STATUS_LABELS[status],
     ];
+    if (
+        status === STATUS.CLOSING_FINAL_EXPECTED &&
+        lastRun.pendingWindowIds?.length
+    )
+        summaryParts.push(
+            '終了要求を受け付けました。ページに離脱確認が表示されている場合は応答してください。',
+        );
     if (lastRun.requestedTypes?.length)
         summaryParts.push(`${lastRun.requestedTypes.length}項目の削除処理`);
     if (closedCount) summaryParts.push(`${closedCount}ウィンドウ終了要求`);
@@ -151,7 +165,9 @@ export function toRunViewModel(
         const matches = recorded.map((types) => types.includes(type));
         const count = matches.filter(Boolean).length;
         const group =
-            count !== 1
+            count !== 1 ||
+            (Array.isArray(lastRun?.requestedTypes) &&
+                !requested.includes(type))
                 ? 'unknown'
                 : matches[0]
                   ? 'completed'

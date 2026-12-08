@@ -48,6 +48,76 @@ function attach(fake) {
 }
 
 describe('reliability regressions', () => {
+    it('clears the previous mode if preparing its replacement fails', async () => {
+        const fake = createFakeChrome();
+        attach(fake);
+        const { document, controller } = popup(fake);
+        await controller.load();
+        await controller.requestRun('delete_and_close');
+        const confirm = document.getElementById('confirm-run');
+        expect(confirm.hidden).toBe(false);
+        vi.spyOn(fake.storage, 'get').mockRejectedValueOnce(
+            new Error('read failed'),
+        );
+        await controller.requestRun('delete_only');
+        expect(confirm.hidden).toBe(true);
+        confirm.dispatchEvent({ type: 'click' });
+        await flush();
+        expect(fake.storage.snapshot().lastRun).toBeUndefined();
+        await controller.requestRun('delete_only');
+        confirm.dispatchEvent({ type: 'click' });
+        await new Promise((resolve) => setImmediate(resolve));
+        expect(fake.storage.snapshot().lastRun).toMatchObject({
+            status: 'ok',
+            closeRequested: false,
+        });
+    });
+
+    it('blocks damaged journals until the displayed record is acknowledged', async () => {
+        const damaged = { status: 'deleting' };
+        const fake = createFakeChrome({ initialStorage: { lastRun: damaged } });
+        const handler = attach(fake);
+        const { document, controller } = popup(fake);
+        await controller.load();
+        expect(
+            document.getElementById('reason-list').children[0].textContent,
+        ).toContain('操作ID');
+        expect(document.getElementById('run-delete').disabled).toBe(true);
+        await fake.storage.set({ lastRun: { ...damaged, revision: 7 } });
+        const stale = await responseFor(handler, {
+            type: 'ACKNOWLEDGE_DAMAGED_RECOVERY',
+            snapshot: JSON.stringify(damaged),
+        });
+        expect(stale.code).toBe('STALE_OPERATION');
+        await controller.load();
+        document.getElementById('acknowledge').dispatchEvent({ type: 'click' });
+        await new Promise((resolve) => setImmediate(resolve));
+        expect(fake.storage.snapshot().lastRun).toMatchObject({
+            status: 'interrupted_unknown',
+            revision: 8,
+        });
+        expect(document.getElementById('run-delete').disabled).toBe(false);
+    });
+
+    it('refuses previously stored wildcard protection and keeps exact repairs', async () => {
+        const settings = normalizeSettings();
+        settings.preservedOrigins = ['https://%2A.test', 'https://keep.test'];
+        const fake = createFakeChrome({ initialStorage: { settings } });
+        const handler = attach(fake);
+        expect((await responseFor(handler, run(settings))).code).toBe(
+            'SETTINGS_INVALID',
+        );
+        expect(fake.storage.snapshot().lastRun).toBeUndefined();
+        const { c, document } = options(fake, () => true);
+        await c.load();
+        expect(document.getElementById('repair-origins').value).toBe(
+            'https://keep.test',
+        );
+        await c.repair();
+        expect(fake.storage.snapshot().settings.preservedOrigins).toEqual([
+            'https://keep.test',
+        ]);
+    });
     it('requires a new click when the displayed scope or confirmation setting is stale', async () => {
         const displayed = applyPreset(normalizeSettings(), 'safe');
         const saved = {

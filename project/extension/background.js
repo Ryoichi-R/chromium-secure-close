@@ -1,9 +1,10 @@
 import { validateSettings, settingsEqual } from './lib/settings.js';
-import { createJournalStore } from './lib/run-state.js';
-import { runSecureClose } from './lib/secure-close.js';
+import { createJournalStore, hasValidOperationId } from './lib/run-state.js';
+import { runSecureClose, verifyClosedWindows } from './lib/secure-close.js';
 
 const RUN_KEYS = new Set(['type', 'mode', 'settings', 'initiatorWindowId']);
 const ACK_KEYS = new Set(['type', 'operationId']);
+const DAMAGED_ACK_KEYS = new Set(['type', 'snapshot']);
 
 function isPlainObject(value) {
     return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -30,12 +31,16 @@ function isValidRunMessage(message) {
 }
 
 function isValidAckMessage(message) {
+    if (message?.type === 'ACKNOWLEDGE_DAMAGED_RECOVERY') {
+        return (
+            hasOnlyKeys(message, DAMAGED_ACK_KEYS) &&
+            typeof message.snapshot === 'string'
+        );
+    }
     return (
         hasOnlyKeys(message, ACK_KEYS) &&
         message.type === 'ACKNOWLEDGE_RECOVERY' &&
-        typeof message.operationId === 'string' &&
-        message.operationId.length > 0 &&
-        message.operationId.length <= 128
+        hasValidOperationId(message.operationId)
     );
 }
 
@@ -51,6 +56,36 @@ export function createBackgroundHandler({ chromeApi, journal, clock } = {}) {
     const api = chromeApi || globalThis.chrome;
     const journalStore = journal || createJournalStore(api.storage.local);
     let inFlight = false;
+    let observedOperationId = null;
+    const closeApi = {
+        browsingData: api.browsingData,
+        windows: api.windows,
+        journal: journalStore,
+        async observeClose(operationId) {
+            observedOperationId = operationId;
+            // Session storage survives worker restarts, but window IDs expire
+            // on browser restart. Chrome 96–101 can observe within this worker.
+            if (api.storage.session) {
+                try {
+                    await api.storage.session.set({
+                        observedOperationId: operationId,
+                    });
+                } catch {
+                    // The in-memory observer remains available.
+                }
+            }
+        },
+    };
+
+    async function onWindowRemoved(windowId) {
+        let operationId = observedOperationId;
+        if (!operationId && api.storage.session) {
+            const saved = await api.storage.session.get('observedOperationId');
+            operationId = saved.observedOperationId;
+        }
+        if (operationId)
+            await verifyClosedWindows(closeApi, operationId, clock, windowId);
+    }
 
     const listener = (message, sender, sendResponse) => {
         if (!sender || sender.id !== api.runtime.id) {
@@ -80,7 +115,7 @@ export function createBackgroundHandler({ chromeApi, journal, clock } = {}) {
                 return false;
             }
             void journalStore
-                .acknowledgeRecovery(message.operationId)
+                .acknowledgeRecovery(message.operationId, message.snapshot)
                 .then((result) =>
                     safeSend(
                         sendResponse,
@@ -127,11 +162,7 @@ export function createBackgroundHandler({ chromeApi, journal, clock } = {}) {
                 if (!settingsEqual(requested.settings, stored.settings))
                     return { ok: false, code: 'SETTINGS_CHANGED' };
                 return await runSecureClose(
-                    {
-                        browsingData: api.browsingData,
-                        windows: api.windows,
-                        journal: journalStore,
-                    },
+                    closeApi,
                     { ...message, settings: requested.settings },
                     clock,
                 );
@@ -144,7 +175,11 @@ export function createBackgroundHandler({ chromeApi, journal, clock } = {}) {
         return true;
     };
 
-    return Object.freeze({ listener, isInFlight: () => inFlight });
+    return Object.freeze({
+        listener,
+        onWindowRemoved,
+        isInFlight: () => inFlight,
+    });
 }
 
 if (globalThis.chrome?.runtime?.onMessage?.addListener) {
@@ -152,4 +187,8 @@ if (globalThis.chrome?.runtime?.onMessage?.addListener) {
     const journal = createJournalStore(chromeApi.storage.local);
     const handler = createBackgroundHandler({ chromeApi, journal });
     chromeApi.runtime.onMessage.addListener(handler.listener);
+    chromeApi.windows.onRemoved.addListener((windowId) => {
+        // Leave the last observed state intact if storage becomes unavailable.
+        void handler.onWindowRemoved(windowId).catch(() => {});
+    });
 }

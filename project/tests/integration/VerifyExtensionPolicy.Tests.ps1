@@ -39,6 +39,16 @@ Describe 'Secure Close extension static policy' {
         Assert-PolicyPass (New-Candidate)
     }
 
+    It 'accepts the same exact placeholder with <name> line endings' -ForEach @(
+        @{ name = 'LF'; newline = "`n" }
+        @{ name = 'CRLF'; newline = "`r`n" }
+    ) {
+        $candidate = New-Candidate
+        $html = Read-CandidateText $candidate 'options/options.html'
+        Write-CandidateText $candidate 'options/options.html' ($html -replace '\r?\n', $newline)
+        Assert-PolicyPass $candidate
+    }
+
     It 'accepts a candidate with zero placeholders' {
         $candidate = New-Candidate
         $html = Read-CandidateText $candidate 'options\options.html'

@@ -45,6 +45,17 @@ describe('view-model', () => {
         });
     });
 
+    it('shows the pending close while the page waits for user confirmation', () => {
+        const model = toRunViewModel({
+            ...base,
+            status: STATUS.CLOSING_FINAL_EXPECTED,
+            pendingWindowIds: [2],
+        });
+        expect(model.label).toContain('完了未確認');
+        expect(model.summary).toContain('離脱確認');
+        expect(model.tone).toBe('warning');
+    });
+
     it('shows every partial reason without overwriting earlier reasons', () => {
         const model = toRunViewModel({
             ...base,
@@ -74,6 +85,7 @@ describe('view-model', () => {
     it('warns when an interrupted deletion may already have removed some data', () => {
         const deleting = toRunViewModel({
             ...base,
+            requestedTypes: ['cookies'],
             status: STATUS.DELETING,
             completedTypes: ['cookies'],
             partialReasons: [],
@@ -86,6 +98,7 @@ describe('view-model', () => {
 
         const interrupted = toRunViewModel({
             ...base,
+            requestedTypes: ['cookies'],
             status: STATUS.INTERRUPTED_UNKNOWN,
             completedTypes: ['cookies'],
             partialReasons: [],
@@ -135,6 +148,27 @@ describe('view-model', () => {
 });
 
 describe('item results and live state', () => {
+    it('treats evidence outside an explicit request as unknown', () => {
+        const record = {
+            requestedTypes: ['history'],
+            completedTypes: ['history', 'cookies'],
+            failedTypes: ['cache'],
+            notAttemptedTypes: ['downloads'],
+        };
+        const { results } = toRunViewModel(record);
+        expect(results[0].types).toEqual(['履歴']);
+        expect(results[3].types).toEqual([
+            'Cookie',
+            'キャッシュ',
+            'ダウンロード履歴',
+        ]);
+        expect(
+            toRunViewModel({ ...record, requestedTypes: [] }).results[0].types,
+        ).toEqual([]);
+        expect(
+            toRunViewModel({ completedTypes: ['cache'] }).results[0].types,
+        ).toEqual(['キャッシュ']);
+    });
     it('does not label unrecorded or contradictory results as completed or unattempted', () => {
         const model = toRunViewModel({
             status: 'partial',

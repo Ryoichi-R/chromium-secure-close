@@ -10,6 +10,7 @@ import {
     SETTINGS_INVALID_MESSAGE,
 } from '../lib/settings.js';
 import { FILTERABLE_TYPES, GLOBAL_TYPES } from '../lib/cleaner.js';
+import { hasValidOperationId } from '../lib/run-state.js';
 import { toRunViewModel, renderTypeResults } from '../lib/view-model.js';
 import {
     observeRuntimeState,
@@ -369,6 +370,7 @@ export function createPopupController({
             disposed
         )
             return;
+        setConfirmationVisible(false);
         const displayedSettings = readSettings();
         preparing = true;
         const epoch = editGeneration;
@@ -406,7 +408,7 @@ export function createPopupController({
 
     async function acknowledge() {
         if (
-            !currentRun?.operationId ||
+            !currentRun ||
             busy ||
             !toRunViewModel(currentRun, runtimeState).showRecovery
         )
@@ -414,10 +416,16 @@ export function createPopupController({
         busy = true;
         renderRun(currentRun);
         try {
-            const response = await sendMessage(chromeApi, {
-                type: 'ACKNOWLEDGE_RECOVERY',
-                operationId: currentRun.operationId,
-            });
+            const request = hasValidOperationId(currentRun.operationId)
+                ? {
+                      type: 'ACKNOWLEDGE_RECOVERY',
+                      operationId: currentRun.operationId,
+                  }
+                : {
+                      type: 'ACKNOWLEDGE_DAMAGED_RECOVERY',
+                      snapshot: JSON.stringify(currentRun),
+                  };
+            const response = await sendMessage(chromeApi, request);
             showMessage(
                 response?.ok
                     ? '中断状態を確認済みにしました。'

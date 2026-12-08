@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { request as httpRequest } from 'node:http';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
 import {
     createAcceptanceSentinelPair,
     createSentinelServer,
@@ -25,6 +27,36 @@ function requestText(url, method = 'GET') {
 }
 
 describe('acceptance sentinel server', () => {
+    it.each([true, false])(
+        'retains both readiness indicators (database first: %s)',
+        async (databaseFirst) => {
+            const html = readFileSync(
+                new URL('./sentinel/index.html', import.meta.url),
+                'utf8',
+            );
+            const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
+            const status = { textContent: 'storage-sentinel-pending' };
+            const request = { result: { close() {} } };
+            let completeCache;
+            const cacheWrite = new Promise((resolve) => {
+                completeCache = resolve;
+            });
+            runInNewContext(script, {
+                document: { getElementById: () => status },
+                indexedDB: { open: () => request },
+                localStorage: { setItem() {} },
+                caches: { open: async () => ({ put: () => cacheWrite }) },
+                Response,
+            });
+            if (databaseFirst) request.onsuccess();
+            completeCache();
+            await new Promise((resolve) => setImmediate(resolve));
+            if (!databaseFirst) request.onsuccess();
+            expect(status.textContent).toBe(
+                'localStorage-indexedDB-ready-cacheStorage-ready',
+            );
+        },
+    );
     it('serves deterministic history, cookie, form, cache, and download sentinels', async () => {
         const sentinel = createSentinelServer();
         const started = await sentinel.start();

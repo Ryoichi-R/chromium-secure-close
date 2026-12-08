@@ -41,6 +41,9 @@ function assertEntrypoints(
 
 describe('standalone source contracts', () => {
     it('aligns manifest, private package and both lockfile root versions', () => {
+        expect(read('extension/manifest.json').minimum_chrome_version).toBe(
+            '96',
+        );
         assertVersions(
             read('extension/manifest.json'),
             read('package.json'),

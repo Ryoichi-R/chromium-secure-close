@@ -477,48 +477,64 @@ export async function runSecureClose(api, request, clock = defaultClock()) {
     });
     if (!result.ok) return staleResult(result);
 
-    let verificationIds;
-    try {
-        const verificationSnapshot = await enumerateWindows(api);
-        verificationIds = verificationSnapshot.ids;
-    } catch (error) {
-        result = await update((record) => {
-            record.status = STATUS.PARTIAL;
-            appendReason(record, 'verification_failed');
-            Object.assign(
-                record,
-                sanitizeError(error, 'WINDOW_VERIFICATION_FAILED'),
+    await api.observeClose?.(operationId);
+    return verifyClosedWindows(api, operationId, clock);
+}
+
+export async function verifyClosedWindows(
+    api,
+    operationId,
+    clock = defaultClock(),
+    removedId = null,
+) {
+    // Serialize the snapshot and its journal write with removal notifications.
+    const result = await api.journal.updateRunIfCurrent(
+        operationId,
+        async (record) => {
+            record.durationMs = Math.max(
+                0,
+                nowMs(clock) - Date.parse(record.startedAt),
             );
             record.remainingWindows = null;
-            record.durationMs = Math.max(0, nowMs(clock) - startedAtMs);
-            return record;
-        });
-        return result.ok
-            ? {
-                  ok: false,
-                  code: 'WINDOW_VERIFICATION_FAILED',
-                  record: result.record,
-              }
-            : staleResult(result);
-    }
-
-    const remainingTargetIds = intersection(targetWindowIds, verificationIds);
-    result = await update((record) => {
-        record.remainingWindows = remainingTargetIds.length;
-        if (remainingTargetIds.length > 0)
-            appendReason(record, 'verification_failed');
-        record.status =
-            (record.partialReasons || []).length > 0
+            record.pendingWindowIds = [];
+            try {
+                const snapshot = await enumerateWindows(api);
+                const remaining = intersection(
+                    record.targetWindowIds,
+                    snapshot.ids,
+                ).filter((id) => id !== removedId);
+                record.pendingWindowIds = intersection(
+                    remaining,
+                    record.closedWindowIds,
+                );
+                if (record.pendingWindowIds.length) return record;
+                record.remainingWindows = remaining.length;
+                if (remaining.length)
+                    appendReason(record, 'verification_failed');
+            } catch (error) {
+                appendReason(record, 'verification_failed');
+                Object.assign(
+                    record,
+                    sanitizeError(error, 'WINDOW_VERIFICATION_FAILED'),
+                );
+            }
+            record.status = record.partialReasons.length
                 ? STATUS.PARTIAL
                 : STATUS.OK;
-        record.durationMs = Math.max(0, nowMs(clock) - startedAtMs);
-        return record;
-    });
-    return result.ok
-        ? {
-              ok: result.record.status === STATUS.OK,
-              status: result.record.status,
-              record: result.record,
-          }
-        : staleResult(result);
+            return record;
+        },
+        (record) =>
+            record.status === STATUS.CLOSING_FINAL_EXPECTED &&
+            (removedId === null ||
+                record.pendingWindowIds?.includes(removedId)),
+    );
+    if (!result.ok) return staleResult(result);
+    const { record } = result;
+    if (record.status === STATUS.PARTIAL && record.remainingWindows === null)
+        return { ok: false, code: 'WINDOW_VERIFICATION_FAILED', record };
+    return {
+        ok: record.status !== STATUS.PARTIAL,
+        status: record.status,
+        record,
+    };
 }

@@ -114,6 +114,11 @@ export function normalizeOrigin(value) {
             'ユーザー名やパスワードを含むURLは登録できません。',
         );
     }
+    if (/\*|%2a/i.test(url.hostname)) {
+        throw new TypeError(
+            'ワイルドカードは使えません。維持するサイトのホスト名を個別に入力してください。',
+        );
+    }
     if (
         url.protocol === 'http:' &&
         !LOOPBACK_HTTP_HOSTS.has(url.hostname.toLowerCase())

@@ -111,6 +111,8 @@ describe('settings', () => {
             'example.com',
             'http://example.com',
             'https://user:pass@example.com',
+            'https://*.example.com',
+            'https://%2A.example.com',
             'https://example.com/path',
             'https://example.com/?q=1',
             'https://example.com/#fragment',

@@ -106,7 +106,7 @@ foreach ($file in $actualFiles) { if ($expectedFiles -notcontains $file) { Fail 
 
 $sourceFiles = @(Get-ChildItem -LiteralPath $extensionRoot -File -Recurse | Where-Object { $_.Extension -in @('.js', '.html', '.css', '.json') })
 $placeholderPattern = 'placeholder="https://example\.com"'
-$allowedPlaceholderLinePattern = '(?m)^[ \t]*<input id="origin-input" type="text" placeholder="https://example\.com" autocomplete="off">[ \t]*$'
+$allowedPlaceholderLinePattern = '(?m)^[ \t]*<input id="origin-input" type="text" placeholder="https://example\.com" autocomplete="off">[ \t]*(?=\r?$)'
 $sourceParts = [System.Collections.Generic.List[string]]::new()
 foreach ($file in $sourceFiles) {
     $relative = Relative $file.FullName
@@ -138,6 +138,7 @@ foreach ($file in $sourceFiles) {
 }
 $source = $sourceParts -join "`n"
 $allowedApi = @(
+    'api.storage.session', 'api.storage.session.get', 'api.storage.session.set', 'chromeApi.windows.onRemoved.addListener',
     'chromeApi.storage.onChanged.addListener', 'chromeApi.storage.onChanged.removeListener', 'api.storage.local.get',
     'chrome.runtime.id', 'chrome.runtime.onMessage.addListener', 'chrome.runtime.sendMessage',
     'chrome.storage.local.get', 'chrome.storage.local.set', 'chrome.windows.getAll',

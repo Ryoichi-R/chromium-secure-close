@@ -88,6 +88,14 @@ export function isBlockingStatus(status) {
     return BLOCKING_SET.has(status);
 }
 
+export function hasValidOperationId(value) {
+    return (
+        typeof value === 'string' &&
+        value.trim().length > 0 &&
+        value.length <= 128
+    );
+}
+
 export function isProvisionalStatus(status) {
     return PROVISIONAL_STATUSES.includes(status);
 }
@@ -212,10 +220,14 @@ export function createJournalStore(storageArea, { now = defaultNow } = {}) {
         });
     }
 
-    function updateRunIfCurrent(operationId, mutate) {
+    function updateRunIfCurrent(operationId, mutate, appliesTo = () => true) {
         return enqueue(queueState, async () => {
             const current = await readLastRun();
-            if (!current || current.operationId !== operationId) {
+            if (
+                !current ||
+                current.operationId !== operationId ||
+                !appliesTo(current)
+            ) {
                 return { ok: false, code: 'STALE_OPERATION', lastRun: current };
             }
             const draft = clone(current);
@@ -233,10 +245,16 @@ export function createJournalStore(storageArea, { now = defaultNow } = {}) {
         });
     }
 
-    function acknowledgeRecovery(operationId) {
+    function acknowledgeRecovery(operationId, damagedSnapshot) {
         return enqueue(queueState, async () => {
             const current = await readLastRun();
-            if (!current || current.operationId !== operationId) {
+            const matches =
+                damagedSnapshot === undefined
+                    ? hasValidOperationId(operationId) &&
+                      current?.operationId === operationId
+                    : !hasValidOperationId(current?.operationId) &&
+                      JSON.stringify(current) === damagedSnapshot;
+            if (!current || !matches) {
                 return { ok: false, code: 'STALE_OPERATION', lastRun: current };
             }
             if (!isBlockingStatus(current.status)) {
@@ -248,12 +266,14 @@ export function createJournalStore(storageArea, { now = defaultNow } = {}) {
                     ? STATUS.INTERRUPTED_UNKNOWN
                     : STATUS.PARTIAL;
             next.partialReasons = normalizePartialReasons([
-                ...(current.partialReasons || []),
+                ...normalizePartialReasons(current.partialReasons),
                 ...(next.status === STATUS.PARTIAL
                     ? ['recovery_terminalized']
                     : []),
             ]);
-            next.revision = current.revision + 1;
+            next.revision = Number.isSafeInteger(current.revision)
+                ? current.revision + 1
+                : 1;
             next.updatedAt = now();
             return { ok: true, record: await writeLastRun(next) };
         });
