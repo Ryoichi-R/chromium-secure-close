@@ -119,6 +119,13 @@ export function normalizeOrigin(value) {
             'ワイルドカードは使えません。維持するサイトのホスト名を個別に入力してください。',
         );
     }
+    // "example.com." is a different origin from the site the user means, so
+    // the exclusion would silently protect nothing.
+    if (url.hostname.endsWith('.')) {
+        throw new TypeError(
+            'ホスト名の末尾にドットを付けずに入力してください。',
+        );
+    }
     if (
         url.protocol === 'http:' &&
         !LOOPBACK_HTTP_HOSTS.has(url.hostname.toLowerCase())

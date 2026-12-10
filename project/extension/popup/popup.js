@@ -211,11 +211,10 @@ export function createPopupController({
         acknowledgeButton.hidden = !model.showRecovery;
         const settingsDisabled =
             busy || preparing || invalidSettings || !model.canRun;
+        // A failed save is resolved by the next run request, which shows the
+        // stored values first; disabling the buttons here would never recover.
         const runDisabled =
-            settingsDisabled ||
-            saving > 0 ||
-            saveError ||
-            !hasSelectedDataType();
+            settingsDisabled || saving > 0 || !hasSelectedDataType();
         acknowledgeButton.disabled = busy || !model.showRecovery;
         confirmButton.disabled = runDisabled;
         setDisabled(
@@ -237,7 +236,7 @@ export function createPopupController({
         } catch {
             saveError = true;
             showMessage(
-                '設定を保存できません。設定画面で内容を確認し、再度保存してください。',
+                '設定を保存できませんでした。変更は反映されていません。保存済みの設定を確認してから実行してください。',
             );
         } finally {
             saving--;
@@ -378,6 +377,21 @@ export function createPopupController({
         renderRun(currentRun);
         let request = null;
         try {
+            await settingsWriteTail;
+            if (saveError) {
+                // Never run with an edit the user may believe was saved: show
+                // the stored values and require a second, informed request.
+                const saved = await chromeApi.storage.local.get('settings');
+                const stored = requireValidSettings(saved.settings);
+                if (disposed || epoch !== editGeneration) return;
+                renderSettings(stored);
+                saveError = false;
+                invalidateConfirmation();
+                showMessage(
+                    '保存できなかった変更は反映されていません。表示中の保存済み設定を確認し、もう一度操作してください。',
+                );
+                return;
+            }
             const settings = await latestSettings();
             if (holdIfRunStateChanged(stateGeneration)) return;
             if (disposed || epoch !== editGeneration) return;

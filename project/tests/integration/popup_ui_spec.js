@@ -265,6 +265,69 @@ describe('popup UI integration', () => {
         });
     });
 
+    it('recovers from a failed save by showing stored values before a run', async () => {
+        const documentRef = createPopupDocument();
+        const fake = createFakeChrome();
+        const sent = [];
+        const originalSet = fake.chromeApi.storage.local.set.bind(
+            fake.chromeApi.storage.local,
+        );
+        let failNext = true;
+        fake.chromeApi.storage.local.set = async (values) => {
+            if (failNext) {
+                failNext = false;
+                throw new Error('quota');
+            }
+            await originalSet(values);
+        };
+        fake.chromeApi.runtime.sendMessage = (message, callback) => {
+            if (message.type === 'GET_RUN_STATE') {
+                callback({ ok: true, inFlight: false, lastRun: null });
+                return true;
+            }
+            sent.push(message);
+            callback({ ok: true, status: 'ok' });
+            return true;
+        };
+        const controller = createPopupController({
+            document: documentRef,
+            chromeApi: fake.chromeApi,
+            windowRef: { setTimeout: () => 0 },
+        });
+        await controller.load();
+        const sinceInput = documentRef.getElementById('since-mode');
+        const runDelete = documentRef.getElementById('run-delete');
+        const message = documentRef.getElementById('message');
+        sinceInput.value = 'hour';
+        sinceInput.dispatchEvent({ type: 'change' });
+        await flushAsync();
+        expect(fake.storage.snapshot().settings).toBeUndefined();
+        expect(message.textContent).toContain('保存できませんでした');
+        expect(runDelete.disabled).toBe(false);
+
+        // The first request only shows the stored values; nothing is sent.
+        runDelete.dispatchEvent({ type: 'click' });
+        await flushAsync();
+        expect(sent).toHaveLength(0);
+        expect(sinceInput.value).toBe('all');
+        expect(message.textContent).toContain('反映されていません');
+        expect(documentRef.getElementById('confirm-run').hidden).toBe(true);
+
+        // A second, informed request proceeds with the stored values.
+        runDelete.dispatchEvent({ type: 'click' });
+        await flushAsync();
+        expect(documentRef.getElementById('confirm-run').hidden).toBe(false);
+        documentRef
+            .getElementById('confirm-run')
+            .dispatchEvent({ type: 'click' });
+        await flushAsync();
+        expect(sent[0]).toMatchObject({
+            type: 'RUN_SECURE_CLOSE',
+            mode: 'delete_only',
+            settings: { sinceMode: 'all' },
+        });
+    });
+
     it('serializes rapid writes so an older save cannot finish last', async () => {
         const documentRef = createPopupDocument();
         const fake = createFakeChrome();

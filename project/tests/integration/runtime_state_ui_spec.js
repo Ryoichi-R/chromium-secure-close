@@ -518,7 +518,11 @@ describe('confirmation and repair races', () => {
         gate.reject(new Error('save failed'));
         await pending;
         await flush();
-        expect(document.getElementById('run-delete').disabled).toBe(true);
+        // The failure must not run anything, but it must not lock the popup:
+        // the next request shows stored values instead of executing.
+        expect(document.getElementById('confirm-run').hidden).toBe(true);
+        expect(document.getElementById('run-delete').disabled).toBe(false);
+        expect(input.value).toBe('all');
         expect(fake.storage.snapshot().lastRun).toBeUndefined();
         fake.storage.set = set;
         input.dispatchEvent({ type: 'change' });

@@ -1,6 +1,6 @@
 {
     "name": "chromium-secure-close",
-    "version": "1.2.3",
+    "version": "1.2.4",
     "private": true,
     "description": "Local-first Manifest V3 extension that clears selected browsing data before closing Chromium windows.",
     "license": "MIT",
